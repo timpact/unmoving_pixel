@@ -10,6 +10,8 @@ set(srcs
     "${COMMON}/src/up_proto.c")
 if(CONFIG_DASH_DEMO_CORE)
     list(APPEND srcs "../sim/sim_core.c" "../app/preset_ram.c")
+else()
+    list(APPEND srcs "link_uart.c" "../app/link.c" "../app/preset_link.c")
 endif()
 
 idf_component_register(
@@ -18,7 +20,7 @@ idf_component_register(
     EMBED_FILES "${UI}/assets/Montserrat-Medium.ttf"
     PRIV_REQUIRES esp_psram spi_flash esp_lcd esp_driver_gpio esp_driver_i2c esp_driver_ledc
                   esp_hw_support esp_mm esp_timer nvs_flash
-                  esp_wifi esp_netif esp_event esp_http_server json bootloader_support
+                  esp_wifi esp_netif esp_event esp_http_server json bootloader_support esp_driver_uart
 )
 
 # Built-in presets from presets/ (ADR 0013), generated at build time

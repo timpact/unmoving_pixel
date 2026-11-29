@@ -10,9 +10,10 @@
 #include "esp_err.h"
 
 typedef struct {
-    const editor_api_t *api;   /* api->store NULL: no presets available (503) */
-    void (*lock)(void);        /* shared with the GUI task */
-    void (*unlock)(void);
+    /* api->store NULL: no presets available (503). The store and the api
+       callbacks take care of locking themselves (a preset transfer waits for
+       the link task). */
+    const editor_api_t *api;
 } http_server_config_t;
 
 /* config must stay valid while the server runs */

@@ -37,6 +37,10 @@
 #if CONFIG_DASH_DEMO_CORE
 #include "preset_ram.h"
 #include "sim_core.h"
+#else
+#include "link.h"
+#include "link_uart.h"
+#include "preset_link.h"
 #endif
 
 static const char *TAG = "dash";
@@ -50,7 +54,9 @@ extern const uint8_t font_ttf_end[] asm("_binary_Montserrat_Medium_ttf_end");
 static ui_model_t s_model;
 static ui_actions_t s_actions;   /* core actions + dash-owned actions (dash_state) */
 
-/* GUI task and HTTP server share the model, the presets and the actions */
+/* GUI task, link task and HTTP server share the model, the presets, the link
+   and the actions. The HTTP server takes the lock only for single accesses, so
+   a preset transfer can wait for the link task. */
 static SemaphoreHandle_t s_lock;
 static void app_lock(void) { xSemaphoreTakeRecursive(s_lock, portMAX_DELAY); }
 static void app_unlock(void) { xSemaphoreGiveRecursive(s_lock); }
@@ -59,6 +65,7 @@ static void app_unlock(void) { xSemaphoreGiveRecursive(s_lock); }
 static void editor_get_settings(void *ctx, editor_settings_t *out)
 {
     (void)ctx;
+    app_lock();
     out->global_brightness = s_model.global_brightness;
     out->active_pattern = s_model.active_pattern;
     out->active_overlay = s_model.active_overlay;
@@ -68,26 +75,93 @@ static void editor_get_settings(void *ctx, editor_settings_t *out)
     out->rear_leds = s_model.rear_leds;
     out->layout_flags = s_model.layout_flags;
     out->time_valid = s_model.time_valid;
+    app_unlock();
 }
 
 static void editor_set_time(void *ctx, uint32_t local_time)
 {
     (void)ctx;
+    app_lock();
     if (s_actions.set_time != NULL) {
         s_actions.set_time(s_actions.ctx, local_time);
     }
+    app_unlock();
 }
+
+#if CONFIG_DASH_DEMO_CORE
+/* presets in dash RAM, also used by the demo core in the GUI task: locked */
+static int ram_list(void *c, uint8_t cat, ps_entry_t *o, int max)
+{
+    app_lock();
+    int n = preset_ram_store.list(c, cat, o, max);
+    app_unlock();
+    return n;
+}
+static uint16_t ram_list_rev(void *c)
+{
+    app_lock();
+    uint16_t r = preset_ram_store.list_rev(c);
+    app_unlock();
+    return r;
+}
+static ps_result_t ram_get(void *c, uint8_t cat, uint8_t slot, ps_preset_t *o, uint16_t *rev)
+{
+    app_lock();
+    ps_result_t r = preset_ram_store.get(c, cat, slot, o, rev);
+    app_unlock();
+    return r;
+}
+static ps_result_t ram_put(void *c, uint8_t cat, uint8_t slot, uint16_t base, const ps_preset_t *p, uint16_t *rev)
+{
+    app_lock();
+    ps_result_t r = preset_ram_store.put(c, cat, slot, base, p, rev);
+    app_unlock();
+    return r;
+}
+static ps_result_t ram_del(void *c, uint8_t cat, uint8_t slot)
+{
+    app_lock();
+    ps_result_t r = preset_ram_store.del(c, cat, slot);
+    app_unlock();
+    return r;
+}
+static ps_result_t ram_preview(void *c, uint8_t cat, const ps_preset_t *p)
+{
+    app_lock();
+    ps_result_t r = preset_ram_store.preview(c, cat, p);
+    app_unlock();
+    return r;
+}
+static const preset_store_t k_store = {NULL, ram_list, ram_list_rev, ram_get, ram_put, ram_del, ram_preview};
+#else
+static void sleep_ms(uint32_t ms)
+{
+    vTaskDelay(pdMS_TO_TICKS(ms) > 0 ? pdMS_TO_TICKS(ms) : 1);
+}
+static const preset_link_os_t k_link_os = {app_lock, app_unlock, sleep_ms};
+static bool editor_available(void *ctx)
+{
+    (void)ctx;
+    app_lock();
+    bool up = link_up();
+    app_unlock();
+    return up;
+}
+#endif
 
 static const editor_api_t k_editor_api = {
 #if CONFIG_DASH_DEMO_CORE
-    .store = &preset_ram_store,   /* presets in dash RAM until the UART link exists */
+    .store = &k_store,              /* presets in dash RAM */
 #else
-    .store = NULL,
+    .store = &preset_link_store,    /* presets on core over UART (ADR 0004) */
 #endif
     .get_settings = editor_get_settings,
     .set_time = editor_set_time,
+#if !CONFIG_DASH_DEMO_CORE
+    .available = editor_available,
+#endif
 };
-static const http_server_config_t k_http = {&k_editor_api, app_lock, app_unlock};
+static const http_server_config_t k_http = {&k_editor_api};
 
 static uint32_t now_ms(void)
 {
@@ -103,7 +177,9 @@ static void model_update(uint32_t dt_ms)
     sim_core_counters(&total, &position);
     sim_core_fill_model(&s_model);
 #else
-    (void)dt_ms;   /* UART link (ADR 0019, step 5) */
+    (void)dt_ms;
+    link_counters(&total, &position);
+    link_fill_model(&s_model);
 #endif
     dash_state_update(now_ms(), total, position);
     dash_state_fill_model(&s_model);
@@ -134,8 +210,10 @@ static void gui_task(void *arg)
     dash_state_actions(&s_actions, &sim_core_actions);
     ESP_LOGI(TAG, "GUI running with the demo core (simulated test ride)");
 #else
-    static const ui_actions_t no_core = {0};
-    dash_state_actions(&s_actions, &no_core);
+    preset_link_init(&k_link_os);
+    dash_state_actions(&s_actions, &link_actions);
+    link_uart_start(app_lock, app_unlock);
+    ESP_LOGI(TAG, "GUI running with core over UART");
 #endif
     ui_init(&s_actions, font_ttf_start, (size_t)(font_ttf_end - font_ttf_start));
 

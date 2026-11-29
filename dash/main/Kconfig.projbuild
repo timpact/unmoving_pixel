@@ -5,8 +5,9 @@ menu "dash (unmoving_pixel)"
         default y
         help
             Runs the simulated core of the PC simulator (dash/sim/sim_core.c)
-            on the device: test ride, presets, calibration, lights. Used until
-            core speaks the UART protocol (ADR 0019).
+            on the device: test ride, presets, calibration, lights.
+            Off: UART link to core (UART1, GPIO33 RX, GPIO31 TX, ADR 0004/0006),
+            e.g. to the link responder (core/test/link_responder).
 
     config DASH_PERF_LOG
         bool "Log LVGL frame statistics (sysmon) every second"

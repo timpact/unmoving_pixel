@@ -118,9 +118,7 @@ static esp_err_t api_handler(httpd_req_t *req)
                              ? methods[req->method]
                              : "OTHER";
     editor_response_t r;
-    s_cfg->lock();
-    editor_api_handle(s_cfg->api, method, req->uri, body, len, &r);
-    s_cfg->unlock();
+    editor_api_handle(s_cfg->api, method, req->uri, body, len, &r);   /* one request at a time */
     free(body);
     esp_err_t err = send_json(req, r.status, r.body);
     editor_api_free(&r);

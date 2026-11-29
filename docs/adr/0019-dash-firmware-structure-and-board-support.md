@@ -39,13 +39,35 @@ lives in `dash/main/board.c`.
 ### Firmware structure
 
 ```
-dash/main/
-├── board.c/.h      display, backlight, touch (this ADR)
-├── lvgl_port.c/.h  LVGL display and input driver on top of board.c
-├── link.c/.h       UART1 + up_proto (common/): STATUS/SETTINGS → model, commands with seq/ACK/retry
-├── settings.c/.h   dash NVS storage for dash/app/dash_state (see "NVS on the dash")
-└── main.c          start-up, model update loop
+dash/main/                 ESP-IDF
+├── board.c/.h             display, backlight, touch (this ADR)
+├── lvgl_port.c/.h         LVGL display and input driver on top of board.c
+├── link_uart.c/.h         UART1 (GPIO33 RX, GPIO31 TX) and the link task
+├── settings.c/.h          dash NVS storage for dash/app/dash_state (see "NVS on the dash")
+├── wifi_ap.c/.h           access point over the C6 (ADR 0013)
+├── http_server.c/.h       embedded web editor and editor API (ADR 0013)
+└── main.c                 start-up, model update loop, one lock for all tasks
+dash/app/                  platform-independent, unit-tested on the host
+├── link.c/.h              protocol of the dash side (ADR 0004): STATUS/SETTINGS → model,
+│                          preset lists, commands with seq/ACK/retry, preset transfers
+├── preset_link.c/.h       presets on core for the editor (over link.c)
+├── preset_ram.c/.h        presets in RAM for the demo core
+├── editor_api.c/.h        HTTP API of the editor (ADR 0013)
+├── dash_state.c/.h        dash-owned state: settings, measurements, editor, clock
+└── measurement.c/.h       distance measurements (ADR 0008)
+core/app/core_link.c/.h    protocol of the core side, used by core/test/link_responder now
+                           and by the core firmware later
 ```
+
+- **Tasks:** GUI task (LVGL, model update every 50 ms), link task (UART receive,
+  `link_poll` every 5 ms), HTTP server task, Wi-Fi worker task. One recursive
+  lock guards the model, the link and the presets; the HTTP server takes it only
+  for single accesses, so a preset transfer can wait for the link task.
+- **Demo mode** (`DASH_DEMO_CORE`, menuconfig) or **UART link** to core: the GUI,
+  the editor and dash_state are the same in both; only the source of the core
+  data and the preset store change. Link test on the host:
+  `dash/app/test/test_link.c` (lossy simulated UART); on hardware against
+  `core/test/link_responder` on the S3 (ADR 0006 for the wiring).
 
 - **LVGL** 9.3.0 (same version as the simulator) as ESP-IDF component from the
   component registry (`lvgl/lvgl`), pinned in `dash/main/idf_component.yml`;
@@ -126,10 +148,6 @@ dash/main/
   (`DASH_BENCH_TAB`) with synthetic finger swipes for 10 s at start and logs the
   frame rate; `DASH_BENCH_MEASURE` first starts, stops and resets a measurement.
   `DASH_PERF_LOG` logs the LVGL sysmon (fps, render and flush time) every second.
-- **Tasks:** one GUI task (LVGL timer handler, model update at 20 Hz, touch polled
-  every 20 ms by the LVGL input driver) and one link task (UART receive, parser,
-  command queue with ACK and up to 3 retries after 100 ms, ADR 0004). The model
-  is exchanged between the two tasks under a mutex.
 - **Demo mode:** until core speaks the protocol, the dash can run with the
   simulated core of the PC simulator (`dash/sim/sim_core.c`, platform-independent
   C). It is selected in `menuconfig` (`DASH_DEMO_CORE`). This puts the complete
@@ -175,6 +193,11 @@ dash/main/
     update from the browser (with fallback to the old firmware) needs no new
     table. The app is ~1 MB today, ~1.5–1.8 MB expected with Wi-Fi and HTTP.
   - No `phy_init`: the P4 has no radio, the C6 does Wi-Fi.
+  - Core dumps (checked 2026-11-26 with a deliberate crash): a crash at run
+    time is saved and `idf.py coredump-info` shows the task and source line.
+    Crashes in global constructors are not saved, because they run before the
+    core dump is initialised; ESP-Hosted starts in such a constructor, so its
+    start-up errors only appear on the console.
   - No partition for the web editor: it is embedded in the firmware (ADR 0013).
 
 ### Order of work
@@ -183,10 +206,11 @@ dash/main/
 2. LVGL port with the GUI in demo mode
 3. Settings in NVS
 4. Wi-Fi editor (ADR 0013): C6 firmware check and update (done), dash partition
-   table (done), then access point, HTTP server and the editor. Until the UART link exists, the editor works against the demo core
-   (presets kept in dash RAM), like the mock dash of the dev server.
-5. UART link with the protocol (testable against a minimal protocol responder on
-   the S3 before the real core firmware exists)
+   table (done), access point, HTTP server and the editor (done). In demo mode
+   the editor works against presets in dash RAM, like the mock dash of the dev
+   server.
+5. UART link with the protocol: implemented and tested on the host (2026-11-29);
+   test on hardware with the link responder on the S3 once the boards are wired
 
 ## Consequences
 

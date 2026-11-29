@@ -1,0 +1,6 @@
+# Link responder on the core board – ESP32-S3 (N16R8)
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# PSRAM disabled (ADR 0007); GPIO 35–37 are still wired to it
+# CONFIG_SPIRAM is not set
