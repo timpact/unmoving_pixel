@@ -1,5 +1,6 @@
 /*
- * Access to the presets stored on core (ADR 0013, 0017), used by the editor API.
+ * Access to the presets (ADR 0013, 0017): used by the editor API on the dash and
+ * by the protocol handler on core (core_link.c).
  *
  * Implementations: preset_ram.c (demo core, RAM only, like the mock dash of the
  * preset editor) and later the UART link to core (ADR 0004). Slot numbers come

@@ -14,6 +14,9 @@ cc $flags -I dash/app -I dash/ui dash/app/test/test_dash_state.c dash/app/dash_s
 python3 tools/gen_presets.py presets "$out/presets_builtin.c"
 cc $flags -I dash/app -I dash/third_party/cjson dash/app/test/test_editor_api.c dash/app/editor_api.c \
     dash/app/preset_ram.c dash/third_party/cjson/cJSON.c "$out/presets_builtin.c" -Wno-deprecated-declarations -lm -o "$out/test_editor_api"
-for t in test_proto test_lights test_preset test_measurement test_dash_state test_editor_api; do
+cc $flags -I dash/app -I dash/ui -I core/app -I dash/third_party/cjson dash/app/test/test_link.c dash/app/link.c \
+    dash/app/preset_link.c dash/app/editor_api.c dash/app/preset_ram.c core/app/core_link.c common/src/up_proto.c \
+    dash/third_party/cjson/cJSON.c "$out/presets_builtin.c" -Wno-deprecated-declarations -lm -o "$out/test_link"
+for t in test_proto test_lights test_preset test_measurement test_dash_state test_editor_api test_link; do
     "$out/$t"
 done

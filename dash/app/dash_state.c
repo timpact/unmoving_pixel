@@ -19,6 +19,11 @@ static struct {
     bool editor_on;
     char wifi_password[DASH_WIFI_PASSWORD_LEN + 1];
     uint32_t editor_activity_ms;
+    /* clock (no RTC): local time = time_base + now_ms / 1000 */
+    bool time_valid;
+    int64_t time_base_ms;
+    void *core_ctx;
+    void (*core_set_time)(void *ctx, uint32_t local_time);
     uint32_t requests_seen;
     settings_t cur;
     settings_t saved;
@@ -171,6 +176,10 @@ void dash_state_fill_model(ui_model_t *m)
     m->measure_add_backward = s.cur.measure_add_backward != 0;
     m->ride_panel = s.ride_panel;
 
+    uint32_t t;
+    m->time_valid = dash_state_time(&t);
+    m->time_now = m->time_valid ? t : 0;
+
     m->editor_on = s.editor_on;
     snprintf(m->wifi_ssid, sizeof(m->wifi_ssid), "%s", DASH_WIFI_SSID);
     snprintf(m->wifi_password, sizeof(m->wifi_password), "%s", s.wifi_password);
@@ -254,6 +263,25 @@ static void act_set_ride_panel(void *ctx, uint8_t panel)
     s.ride_panel = panel == UI_RIDE_PANEL_MEASURE ? UI_RIDE_PANEL_MEASURE : UI_RIDE_PANEL_LIGHTS;
 }
 
+bool dash_state_time(uint32_t *local_time)
+{
+    if (!s.time_valid) {
+        return false;
+    }
+    *local_time = (uint32_t)((s.time_base_ms + s.now_ms) / 1000);
+    return true;
+}
+
+static void act_set_time(void *ctx, uint32_t local_time)
+{
+    (void)ctx;
+    s.time_valid = true;
+    s.time_base_ms = (int64_t)local_time * 1000 - s.now_ms;
+    if (s.core_set_time != NULL) {   /* the demo core keeps its own copy */
+        s.core_set_time(s.core_ctx, local_time);
+    }
+}
+
 static void act_set_editor(void *ctx, bool on)
 {
     (void)ctx;
@@ -300,5 +328,8 @@ void dash_state_actions(ui_actions_t *out, const ui_actions_t *core)
     out->set_measure_add_backward = act_set_measure_add_backward;
     out->set_ride_panel = act_set_ride_panel;
     out->set_editor = act_set_editor;
+    s.core_ctx = core->ctx;
+    s.core_set_time = core->set_time;
+    out->set_time = act_set_time;
     out->new_wifi_password = act_new_wifi_password;
 }

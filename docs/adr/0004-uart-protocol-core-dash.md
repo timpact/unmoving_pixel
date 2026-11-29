@@ -166,6 +166,21 @@ ACK carrying the same `seq`.
 - Slider commands are rate-limited on the dash (≤ 20/s, ADR 0012).
 - Link load: STATUS frame = 34 bytes; at 20 Hz ≈ 6.8 kbit/s (~6 % of 115200 baud);
   commands and preset transfers are short bursts.
+- Details found with the link test (added 2026-11-29, `dash/app/test/test_link.c`,
+  frames lost and corrupted on purpose):
+  - A repeated command (same `seq` and type) is not applied again; core sends
+    the stored ACK. Requests (`GET_*`) are answered again.
+  - core answers a request with the ACK first, then the data. A full pattern
+    (header and 52 chunks, ~1.1 s) and a preset list (~0.1 s) are sent as a
+    block without ACKs. While such a block is on its way, dash sends no new
+    command, because its ACK would queue up behind the block and time out.
+  - If the data of a request arrives although its ACK was lost, the request
+    counts as acknowledged (no repetition).
+  - A lost chunk or list frame: dash lets the rest of the block pass (no frame
+    of it for 150 ms) and asks again; up to 3 attempts for a preset.
+  - The new revision after PRESET_COMMIT is taken from the preset list, which
+    dash fetches again after the commit (the ACK has no revision field).
+  - A new PRESET_BEGIN replaces an unfinished transfer on core.
 
 ### Ownership and failure behaviour
 

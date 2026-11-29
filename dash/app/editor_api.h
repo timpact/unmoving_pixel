@@ -45,6 +45,9 @@ typedef struct {
     void (*get_settings)(void *ctx, editor_settings_t *out);
     /* clock from the browser: local time in seconds since 1970 (ADR 0014) */
     void (*set_time)(void *ctx, uint32_t local_time);
+    /* NULL or true: presets reachable. false (link to core down): preset
+       requests answer 503, /api/state still answers (with empty lists) */
+    bool (*available)(void *ctx);
 } editor_api_t;
 
 typedef struct {

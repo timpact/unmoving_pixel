@@ -1,7 +1,8 @@
 /*
  * State owned by the dash (ADR 0019 "NVS on the dash"): dash settings, distance
  * measurements (ADR 0008), the ride panel (ADR 0018) and the preset editor
- * via Wi-Fi (ADR 0013: on/off, password, auto-off).
+ * via Wi-Fi (ADR 0013: on/off, password, auto-off) and the clock (no RTC,
+ * ADR 0014: set from the browser or by hand, lost on restart).
  *
  * Platform-independent. Settings are loaded and saved through a store passed in
  * by the caller (NVS on the device, RAM in the PC simulator); they are written
@@ -71,6 +72,9 @@ void dash_state_make_password(const uint8_t random[12], char *out);
 /* Call with every new core status (and regularly): current counters of core
  * (ADR 0004/0015) and a millisecond clock for the delayed save */
 void dash_state_update(uint32_t now_ms, uint32_t total_mm, uint32_t position_mm);
+
+/* Local time (seconds since 1970); false while the clock was not set */
+bool dash_state_time(uint32_t *local_time);
 
 /* Fill the dash-owned fields of the model (after the core fields) */
 void dash_state_fill_model(ui_model_t *m);

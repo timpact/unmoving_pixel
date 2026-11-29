@@ -517,6 +517,13 @@ void editor_api_handle(const editor_api_t *api, const char *method, const char *
     }
 
     char *slash = strchr(route, '/');
+    bool preset_route = strcmp(route, "export") == 0 || strncmp(route, "preview/", 8) == 0 ||
+                        strncmp(route, "patterns", 8) == 0 || strncmp(route, "overlays", 8) == 0;
+    if (preset_route && api->available != NULL && !api->available(api->ctx)) {
+        cJSON_Delete(json);
+        fail(r, 503, "Keine Verbindung zum core");
+        return;
+    }
     if (strcmp(route, "state") == 0) {
         if (!get) goto not_allowed;
         cJSON *j = cJSON_CreateObject();

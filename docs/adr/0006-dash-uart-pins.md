@@ -1,7 +1,7 @@
-# ADR 0006: UART pins on dash (JC4880P443)
+# ADR 0006: UART pins on dash (JC4880P443) and core
 
 - Status: Accepted
-- Date: 2026-11-24
+- Date: 2026-11-24 (updated 2026-11-29: pins on core)
 
 ## Context
 
@@ -32,6 +32,17 @@ Use option 3: P4 GPIO31 and GPIO33 with **UART1**.
 
 The TX/RX assignment is set in software (GPIO matrix) and can be swapped if the
 wiring requires it.
+
+On core (ESP32-S3 N16R8), added 2026-11-29: **UART1 on GPIO17 (TX) and GPIO18
+(RX)**, also through the GPIO matrix. Both are free general-purpose pins, away
+from GPIO35–37 (in-package PSRAM, CLAUDE.md) and from the USB pins (GPIO19/20).
+UART0 of the S3 stays free for the console. The pins of the strips and the
+encoder are not fixed yet; they must avoid GPIO17/18.
+
+| core GPIO | Role on core | Connected to |
+|---|---|---|
+| GPIO17 | TX | dash GPIO33 (RX) |
+| GPIO18 | RX | dash GPIO31 (TX) |
 
 ## Consequences
 

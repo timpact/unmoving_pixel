@@ -258,6 +258,18 @@ int main(void)
     assert(a.set_brightness == core.set_brightness);
 
     test_editor();
+
+    /* clock: unset after start, runs on from the set time */
+    dash_state_init(NULL, NULL);
+    dash_state_actions(&a, &core);
+    dash_state_update(5000, 0, 0);
+    uint32_t t;
+    assert(!dash_state_time(&t));
+    a.set_time(NULL, 1795000000u);
+    dash_state_update(65000, 0, 0);
+    assert(dash_state_time(&t) && t == 1795000060u);
+    dash_state_fill_model(&m);
+    assert(m.time_valid && m.time_now == 1795000060u);
     printf("test_dash_state: OK\n");
     return 0;
 }

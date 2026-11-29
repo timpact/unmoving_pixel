@@ -67,6 +67,7 @@ Real-time part. Mounted next to the encoder and the LED strip with short wires
 - Chip revision v0.2; PSRAM disabled (faulty on the modules in use, ADR 0007)
 - Pin constraints: GPIO 35–37 are wired to the in-package PSRAM (do not use, even
   with PSRAM disabled); inputs are not 5 V tolerant
+- UART to dash: UART1 on GPIO17 = TX, GPIO18 = RX (ADR 0006)
 
 ### dash – ESP32-P4 (Guition JC4880P443)
 
@@ -134,7 +135,7 @@ See [`adr/`](adr/).
 | [0003](adr/0003-clocked-leds-sk9822.md) | Clocked LEDs (SK9822) | Accepted |
 | [0004](adr/0004-uart-protocol-core-dash.md) | UART protocol between core and dash | Accepted |
 | [0005](adr/0005-friction-wheel-encoder.md) | Friction wheel encoder on the rear tyre | Proposed |
-| [0006](adr/0006-dash-uart-pins.md) | UART pins on dash (JC4880P443) | Accepted |
+| [0006](adr/0006-dash-uart-pins.md) | UART pins on dash (JC4880P443) and core | Accepted |
 | [0007](adr/0007-core-without-psram.md) | core runs without PSRAM | Accepted |
 | [0008](adr/0008-distance-measurement-on-dash.md) | Distance measurement on dash | Accepted |
 | [0009](adr/0009-odometer-persistence-policy.md) | Odometer persistence policy on core | Accepted |
