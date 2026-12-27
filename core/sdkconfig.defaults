@@ -10,6 +10,10 @@ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 # PSRAM – do not use these pins.
 # CONFIG_SPIRAM is not set
 
-# Custom partition table (64 KB NVS, 4 MB app, 1 MB flash test area)
+# Custom partition table (64 KB NVS, 4 MB app, 1 MB flash test area, 512 KB cfg)
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# 1 kHz tick: the ride task samples the encoder every millisecond (ADR 0020)
+CONFIG_FREERTOS_HZ=1000
+CONFIG_COMPILER_OPTIMIZATION_PERF=y

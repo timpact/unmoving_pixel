@@ -149,6 +149,7 @@ See [`adr/`](adr/).
 | [0017](adr/0017-preset-editor-functions.md) | Preset editor – functions and interaction | Accepted |
 | [0018](adr/0018-two-strips-with-end-lights.md) | Two LED strips with end lights | Accepted |
 | [0019](adr/0019-dash-firmware-structure-and-board-support.md) | dash firmware – board support and structure | Accepted |
+| [0020](adr/0020-core-firmware-structure.md) | core firmware – structure, pins and order of work | Proposed |
 
 ## Open points
 
@@ -156,4 +157,3 @@ See [`adr/`](adr/).
 - Power supply (5 V, several A for both strips and the end lights); sets the LED
   current limit (ADR 0012, 0018)
 - Final strip length and number of end LEDs (set on the dash once mounted, ADR 0018)
-- core partition table: add NVS partition `cfg` (512 KB) for settings and presets

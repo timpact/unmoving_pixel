@@ -16,10 +16,15 @@
 #include "up_pattern.h"
 #include "up_preset.h"
 
-/* Presets are large (~12 KB): on the device they go into PSRAM */
+/* Presets are large (~12 KB): on the dash they go into PSRAM */
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
+#include "sdkconfig.h"
+#if CONFIG_SPIRAM
 #define ps_alloc(n) heap_caps_malloc((n), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#else
+#define ps_alloc(n) heap_caps_malloc((n), MALLOC_CAP_8BIT)   /* core has no PSRAM (ADR 0007) */
+#endif
 #else
 #include <stdlib.h>
 #define ps_alloc(n) malloc(n)

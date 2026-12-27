@@ -37,7 +37,7 @@ On core (ESP32-S3 N16R8), added 2026-11-29: **UART1 on GPIO17 (TX) and GPIO18
 (RX)**, also through the GPIO matrix. Both are free general-purpose pins, away
 from GPIO35–37 (in-package PSRAM, CLAUDE.md) and from the USB pins (GPIO19/20).
 UART0 of the S3 stays free for the console. The pins of the strips and the
-encoder are not fixed yet; they must avoid GPIO17/18.
+encoder are listed in ADR 0020.
 
 | core GPIO | Role on core | Connected to |
 |---|---|---|

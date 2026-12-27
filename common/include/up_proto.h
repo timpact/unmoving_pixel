@@ -78,6 +78,10 @@ extern "C" {
 #define UP_ACK_CRC_MISMATCH   8
 #define UP_ACK_OUT_OF_SEQ     9
 
+/* STATUS error_bits */
+#define UP_ERR_ODO_STORAGE    0x0001   /* odometer cannot be stored (NVS partition `nvs`) */
+#define UP_ERR_CFG_STORAGE    0x0002   /* settings and presets cannot be stored (NVS partition `cfg`) */
+
 /* Presets */
 #define UP_CAT_PATTERN        0
 #define UP_CAT_OVERLAY        1

@@ -1,7 +1,7 @@
 # ADR 0004: UART protocol between core and dash
 
 - Status: Accepted
-- Date: 2026-11-24 (updated 2026-11-25: full message catalogue;
+- Date: 2026-11-24 (updated 2026-11-25: full message catalogue; 2026-12-27: error bits;
   2026-11-26: lights and strip layout, ADR 0018; encoding details for the
   implementation in common/)
 
@@ -66,7 +66,7 @@ STATUS payload:
 | total_mm | uint32 | mm, travelled distance (backward added, with hysteresis), wraps at 2^32 (ADR 0008, 0015) |
 | position_mm | uint32 | mm, net position (backward subtracted), wraps at 2^32, interpret differences as int32 (ADR 0015) |
 | active_pattern | uint8 | active pattern slot |
-| error_bits | uint16 | error flags |
+| error_bits | uint16 | error flags: bit 0 odometer cannot be stored, bit 1 settings/presets (`cfg`) cannot be stored (ADR 0020) |
 | battery | uint16 | mV |
 | nvs_writes | uint32 | odometer write counter (ADR 0009) |
 | lights | uint8 | bits 0–1 signal (0 off, 1 left, 2 right, 3 hazard), bit 2 blink phase on, bit 3 brake light on, bit 4 light on (ADR 0018) |

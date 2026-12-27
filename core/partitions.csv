@@ -7,3 +7,5 @@ factory,     app,  factory,   0x20000,  4M
 # Scratch area for the flash endurance test (core/test/flash_endurance).
 # Not used by the core firmware.
 flashtest,   data, undefined, ,         1M
+# NVS: settings, calibration and presets (ADR 0011–0014)
+cfg,         data, nvs,       ,         512K

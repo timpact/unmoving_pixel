@@ -1,0 +1,112 @@
+# ADR 0020: core firmware – structure, pins and order of work
+
+- Status: Proposed
+- Date: 2026-12-27
+
+## Context
+
+The hardware has arrived (strips, encoder, housing on the swing arm). Until now
+core only had a bring-up firmware and two test firmwares
+(`core/test/flash_endurance`, `core/test/link_responder`). The behaviour of core
+is decided in ADR 0003, 0004, 0009, 0011–0015 and 0018; this ADR fixes how the
+firmware is built from that, which pins it uses and in which order it is written.
+
+The same rule as on the dash applies (ADR 0019): logic that does not need the
+hardware is platform-independent C and is tested on the host.
+
+## Decision
+
+### Structure
+
+```
+core/app/                  platform-independent, unit-tested on the host
+├── odometer.c/.h          counts → position_mm, total_mm, trip/total, speed,
+│                          save policy, calibration ride (ADR 0009, 0014, 0015)
+├── core_link.c/.h         protocol of the core side (ADR 0004)
+└── (render.c, later)      pattern × overlay × brightness → SK9822 frames
+core/main/                 ESP-IDF
+├── pins.h                 all pins in one place
+├── encoder.c/.h           PCNT, quadrature x4, glitch filter 1 µs, accum_count
+├── storage.c/.h           NVS: odometer (`nvs`), calibration (`cfg`)
+└── main.c                 start-up, tasks, backend of core_link
+common/src/up_lights.c     end light logic (ADR 0018), already shared with the simulator
+```
+
+### Tasks
+
+| Task | CPU | Priority | Period | Work |
+|---|---|---|---|---|
+| ride | 1 | 20 | 1 ms | read the encoder, odometer, lights; later the render loop |
+| link | 0 | 10 | 5 ms | UART1, `core_link`, commands from the dash |
+| storage | 0 | 2 | 100 ms | flash writes (odometer, calibration, later settings and presets) |
+
+- The shared state (odometer, lights, calibration history) is guarded by one
+  spinlock that is held for a few microseconds only. Flash writes and UART
+  writes happen outside of it, so they never delay the ride task (ADR 0003).
+- `CONFIG_FREERTOS_HZ=1000` for the 1 ms period. When the strips are driven, the
+  frame clock of the render loop replaces the tick as time base of the ride task.
+
+### Pins (ESP32-S3 N16R8 DevKitC-1 clone)
+
+| GPIO | Function | Note |
+|---|---|---|
+| 4 | encoder A | PCNT; pull-up 1–4.7 kΩ to 3.3 V |
+| 5 | encoder B | PCNT; pull-up 1–4.7 kΩ to 3.3 V |
+| 17 | UART1 TX → dash GPIO33 | ADR 0006 |
+| 18 | UART1 RX ← dash GPIO31 | ADR 0006 |
+| 11 | left strip data (SPI2 MOSI) | IO_MUX pin of SPI2 |
+| 12 | left strip clock (SPI2 CLK) | IO_MUX pin of SPI2 |
+| 13 | right strip data (SPI3 MOSI) | through the GPIO matrix (fine at 10 MHz) |
+| 14 | right strip clock (SPI3 CLK) | through the GPIO matrix |
+
+Not used: GPIO35–37 (in-package PSRAM), GPIO19/20 (USB), GPIO0/3/45/46
+(strapping), GPIO43/44 (UART0, console). No level shifter: the SK9822 are driven
+with 3.3 V signals over a few centimetres (to be checked on the strips; if the
+first LED does not read the data reliably, a 74AHCT125 is added).
+
+`ENCODER_REVERSE` in `pins.h` swaps the counting direction if forward counts
+down after mounting.
+
+### Details decided here
+
+- **Default factor:** 52,360 nm per count (600 PPR encoder, 2,400 counts per
+  turn, 40 mm friction wheel) until the first calibration (ADR 0014).
+- **Speed:** position difference over the last 50 ms (10 samples of 5 ms). The
+  dash smooths further for the display (200–500 ms), the brake light has its own
+  filter (ADR 0018).
+- **Standing** (for saving on stop, ADR 0009): |speed| ≤ 30 mm/s for 1 s.
+- **Trip reset** is stored at once (a user action, not bounded by distance but
+  rare). "Save now" is ignored if nothing was travelled since the last save.
+- **Odometer record:** one blob (version, total in mm, trip in mm, write counter;
+  21 bytes) in namespace `odo` of the partition `nvs`. `total_mm` in STATUS is
+  the low 32 bits of the stored total in mm, so it continues after a restart.
+- **Calibration:** factor and history as one blob in namespace `calib` of the
+  new partition `cfg` (512 KB, appended to the partition table; the positions of
+  `nvs`, the app and `flashtest` are unchanged).
+- **No automatic erase** of an NVS partition that fails to initialise: this would
+  delete the odometer. core then runs without storing and reports it in the new
+  `error_bits` of STATUS: bit 0 odometer storage, bit 1 `cfg` storage (ADR 0004).
+
+### Order of work
+
+1. **Encoder, odometer, calibration, link** (this step): real distance and speed
+   on the dash, odometer and calibration stored. Presets and LED settings still in
+   RAM (`dash/app/preset_ram.c`, built-in presets only survive a restart), the
+   strips are dark.
+2. **Strip output:** SK9822 frames on SPI2/SPI3 with DMA, fixed frame clock,
+   test pattern; measure frame rate and jitter (ADR 0003).
+3. **Rendering:** pattern with box filter, overlay, brightness split, current
+   limit, end lights (ADR 0011, 0012, 0018), `core/app/render.c` with host tests.
+4. **Settings and presets in `cfg`:** LED settings saved 2 s after the last
+   change, user presets, preview slot (ADR 0011–0013); replaces `preset_ram.c`.
+5. **Ride test** on the scooter: calibration, latency, brake light threshold.
+
+## Consequences
+
+- After step 1 the dash shows real data, and the calibration can be done on the
+  scooter before any LED is lit.
+- The odometer logic is tested on the host (`core/app/test/test_odometer.c`,
+  part of `sh common/test/run.sh`).
+- User presets written with the editor are lost on a core restart until step 4.
+- A preset in RAM takes ~12 KB of heap on core (no PSRAM, ADR 0007); step 4 reads
+  presets from flash on demand instead.
