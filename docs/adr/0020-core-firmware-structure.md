@@ -67,6 +67,42 @@ first LED does not read the data reliably, a 74AHCT125 is added).
 `ENCODER_REVERSE` in `pins.h` swaps the counting direction if forward counts
 down after mounting.
 
+### Connectors on the core housing
+
+Two round connectors (SP13 type) that cannot be swapped: 4 pins for supply and
+UART, 5 pins for the strip signals. Pin 1 is GND on both. The round socket on
+the dash housing has the same assignment as connector 1 (cable wired 1:1).
+
+Connector 1, 4 pins – supply and UART (core ↔ dash):
+
+| Pin | Signal | core (S3) | dash (P4) |
+|---|---|---|---|
+| 1 | GND | GND | GND |
+| 2 | 5 V | 5 V pin | 5 V from the power bank |
+| 3 | core TX → dash RX | GPIO17 | GPIO33 |
+| 4 | dash TX → core RX | GPIO18 | GPIO31 |
+
+Connector 2, 5 pins – strip signals:
+
+| Pin | Signal | core (S3) |
+|---|---|---|
+| 1 | GND | GND |
+| 2 | left strip data | GPIO11 |
+| 3 | left strip clock | GPIO12 |
+| 4 | right strip data | GPIO13 |
+| 5 | right strip clock | GPIO14 |
+
+- core is supplied through connector 1. The 5 V of the strips come over separate,
+  thicker wires from the handlebar to the other end of the strips, not through
+  connector 2; its GND is the reference of the signals.
+- 100 Ω in series in each TX line, soldered between the TX pin of the sending
+  board and its connector (ADR 0004): one at GPIO17 on core, one at GPIO31 on
+  the dash. Optional 33–100 Ω in series in the four strip signals at the S3.
+- The cable end that delivers 5 V (from the handlebar) should carry the socket
+  contacts, so no live pins are exposed.
+- The encoder is soldered inside the housing (GPIO4/5, pull-ups to 3.3 V also
+  when it is supplied with 5 V).
+
 ### Details decided here
 
 - **Default factor:** 52,360 nm per count (600 PPR encoder, 2,400 counts per
