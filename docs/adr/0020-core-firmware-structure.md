@@ -92,6 +92,22 @@ Connector 2, 5 pins – strip signals:
 | 4 | right strip data | GPIO13 |
 | 5 | right strip clock | GPIO14 |
 
+Cable of connector 1: Cat6 patch cable (stranded wires, ~100 Ω per twisted pair).
+Every signal shares its pair with a GND wire; TX and RX are never in one pair.
+
+| Pair | Wire 1 | Wire 2 |
+|---|---|---|
+| 1 | core TX → dash RX (pin 3) | GND (pin 1) |
+| 2 | dash TX → core RX (pin 4) | GND (pin 1) |
+| 3 | 5 V (pin 2) | GND (pin 1) |
+| 4 | 5 V (pin 2) | GND (pin 1) |
+
+- All four GND wires are joined on pin 1 at both ends, both 5 V wires on pin 2.
+- A shield, if present, is connected to GND at the dash end only.
+- With ~100 Ω line impedance and 30–40 Ω output resistance of an ESP32 pin, the
+  matching series resistor would be 56–68 Ω; the 100 Ω of ADR 0004 damp slightly
+  more, which does not matter at 115200 baud. Either value is fine.
+
 - core is supplied through connector 1. The 5 V of the strips come over separate,
   thicker wires from the handlebar to the other end of the strips, not through
   connector 2; its GND is the reference of the signals.
