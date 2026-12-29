@@ -3,11 +3,13 @@
  *
  * Step 1: encoder → distance, speed and calibration (core/app/odometer.c),
  * odometer in NVS (ADR 0009), end light logic (common/src/up_lights.c) and the
- * UART link to the dash (core/app/core_link.c). Presets and LED settings are
- * still kept in RAM, the strips are not driven yet.
+ * UART link to the dash (core/app/core_link.c).
+ * Step 2: both strips on SPI2/SPI3 with a fixed frame clock (strips.c) and a
+ * dim test pattern. Presets and LED settings are still kept in RAM; pattern,
+ * overlay and end lights are not rendered yet.
  *
  * Tasks:
- *   ride     1 kHz, CPU 1: encoder, odometer, lights (later: render loop)
+ *   ride     frame clock, CPU 1: encoder, odometer, lights, strip output
  *   link     CPU 0: UART1, protocol, commands
  *   storage  CPU 0, low priority: flash writes, so they never delay the others
  * The shared state is guarded by a spinlock that is only held for a few µs.
@@ -26,7 +28,9 @@
 #include "odometer.h"
 #include "pins.h"
 #include "preset_ram.h"
+#include "sk9822.h"
 #include "storage.h"
+#include "strips.h"
 #include "up_lights.h"
 #include "up_strip.h"
 
@@ -47,11 +51,21 @@ static up_calib_history_t s_calib;
 static bool s_calib_dirty;
 static uint16_t s_errors;
 
-/* LED settings: only used by the link task until the strips are driven */
+/* LED settings: written by the link task, read by the ride task (single bytes; the
+   ride task takes the layout under the lock) */
 static struct {
     uint8_t brightness;
     uint8_t main_leds, front_leds, rear_leds, layout_flags;
-} s_led = {50, UP_STRIP_MAIN_DEF, UP_STRIP_END_DEF, UP_STRIP_END_DEF, 0};
+} s_led = {50, UP_STRIP_MAIN_DEF, UP_STRIP_END_DEF, UP_STRIP_END_DEF, 0};   /* data input at the rear end of both strips */
+
+/* Frame timing of the ride task since the last log line, guarded by s_lock */
+static struct {
+    uint32_t frames, missed;
+    uint32_t period_us;                   /* frame clock */
+    uint32_t period_min, period_max;      /* measured between two frame starts, µs */
+    uint32_t work_max;                    /* tick → both transfers started, µs */
+    uint32_t busy_sum, busy_max;          /* tick → both transfers finished, µs */
+} s_frame;
 
 static uint32_t now_ms(void)
 {
@@ -60,18 +74,96 @@ static uint32_t now_ms(void)
 
 /* ---- ride task ---------------------------------------------------------------- */
 
+/* Frame period for a frame of this size: transfer time plus a margin for starting the
+   transfers and for the render step, in steps of 50 µs */
+#define FRAME_MARGIN_US 150u
+
+static uint32_t frame_period_us(size_t bytes)
+{
+    uint32_t us = (uint32_t)((uint64_t)bytes * 8u * 1000000u / STRIPS_SPI_HZ) + FRAME_MARGIN_US;
+    return (us + 49u) / 50u * 50u;
+}
+
+/* Test pattern of step 2 (replaced by the renderer): a dim 20 mm mark every 200 mm that
+   stands still on the ground (whole LEDs only), front ends white, rear ends red. A few mA. */
+static void test_pattern(sk9822_led_t *leds, unsigned front, unsigned main, unsigned rear, int32_t position_mm)
+{
+    const sk9822_led_t off = {0, 0, 0, 0}, mark = {16, 16, 16, 1}, white = {12, 12, 12, 1}, red = {16, 0, 0, 1};
+    sk9822_led_t *p = leds;
+    for (unsigned i = 0; i < front; i++) {
+        *p++ = white;
+    }
+    for (unsigned i = 0; i < main; i++) {
+        /* ground position of LED i: the first LED of the main part is the foremost */
+        int64_t um = (int64_t)position_mm * 1000 - (int64_t)i * UP_STRIP_PITCH_UM;
+        int64_t m = um % 200000;
+        *p++ = (m < 0 ? m + 200000 : m) < 20000 ? mark : off;
+    }
+    for (unsigned i = 0; i < rear; i++) {
+        *p++ = red;
+    }
+}
+
 static void ride_task(void *arg)
 {
     (void)arg;
-    TickType_t wake = xTaskGetTickCount();
+    static sk9822_led_t leds[SK9822_MAX_LEDS];
+    uint32_t layout = UINT32_MAX, period_us = 0;
+    int64_t last = 0;
     while (true) {
-        vTaskDelayUntil(&wake, 1);
-        int32_t counts = encoder_read();
-        uint32_t now = now_ms();
+        LOCK();
+        unsigned front = s_led.front_leds, main = s_led.main_leds, rear = s_led.rear_leds, flags = s_led.layout_flags;
+        UNLOCK();
+        unsigned n = front + main + rear;
+        size_t bytes = SK9822_FRAME_BYTES(n);
+        uint32_t key = front | main << 8 | rear << 16;
+        if (key != layout) {
+            layout = key;
+            period_us = frame_period_us(bytes);
+            strips_set_period(period_us);
+            last = 0;
+        }
+
+        uint32_t missed = strips_wait_tick();
+        int64_t t0 = esp_timer_get_time();
+        int32_t counts = encoder_read();     /* fixed point of the frame: right after the tick */
+        uint32_t now = (uint32_t)(t0 / 1000);
         LOCK();
         odo_update(&s_odo, counts, now);
         up_lights_update(&s_lights, now, odo_speed_mm_s(&s_odo), odo_total_mm(&s_odo));
+        int32_t position = (int32_t)odo_position_mm(&s_odo);
         UNLOCK();
+
+        test_pattern(leds, front, main, rear, position);
+        sk9822_encode(strips_buffer(STRIP_LEFT), leds, n, !(flags & UP_LAYOUT_LEFT_DATA_FRONT));
+        sk9822_encode(strips_buffer(STRIP_RIGHT), leds, n, !(flags & UP_LAYOUT_RIGHT_DATA_FRONT));
+        strips_start(bytes);
+        uint32_t work = (uint32_t)(esp_timer_get_time() - t0);
+        strips_wait();
+        uint32_t busy = (uint32_t)(esp_timer_get_time() - t0);
+
+        LOCK();
+        s_frame.frames++;
+        s_frame.missed += missed;
+        s_frame.period_us = period_us;
+        if (last != 0) {
+            uint32_t period = (uint32_t)(t0 - last);
+            if (s_frame.period_min == 0 || period < s_frame.period_min) {
+                s_frame.period_min = period;
+            }
+            if (period > s_frame.period_max) {
+                s_frame.period_max = period;
+            }
+        }
+        if (work > s_frame.work_max) {
+            s_frame.work_max = work;
+        }
+        s_frame.busy_sum += busy;
+        if (busy > s_frame.busy_max) {
+            s_frame.busy_max = busy;
+        }
+        UNLOCK();
+        last = t0;
     }
 }
 
@@ -192,10 +284,12 @@ static uint8_t be_command(void *ctx, const up_msg_t *m)
         if (n < UP_STRIP_MAIN_MIN || n > UP_STRIP_MAIN_MAX || f > UP_STRIP_END_MAX || r > UP_STRIP_END_MAX) {
             return UP_ACK_INVALID;
         }
+        LOCK();
         s_led.main_leds = n;
         s_led.front_leds = f;
         s_led.rear_leds = r;
         s_led.layout_flags = m->u.strip_layout.layout_flags & (UP_LAYOUT_LEFT_DATA_FRONT | UP_LAYOUT_RIGHT_DATA_FRONT);
+        UNLOCK();
         break;
     }
     case UP_CMD_SET_SIGNAL:
@@ -285,6 +379,15 @@ static void link_task(void *arg)
             be_status(NULL, &st);
             ESP_LOGI(TAG, "%" PRIu32 " m total, trip %" PRIu32 " m, position %" PRId32 " mm, %d mm/s, errors 0x%04x", st.total_m,
                      st.trip_m, (int32_t)st.position_mm, st.speed_mm_s, st.error_bits);
+            LOCK();
+            __typeof__(s_frame) f = s_frame;
+            memset(&s_frame, 0, sizeof(s_frame));
+            UNLOCK();
+            if (f.frames) {
+                ESP_LOGI(TAG, "frames: %" PRIu32 " in 10 s, clock %" PRIu32 " us, period %" PRIu32 "-%" PRIu32 " us, start after max %" PRIu32
+                              " us, done after avg %" PRIu32 " max %" PRIu32 " us, %" PRIu32 " ticks missed",
+                         f.frames, f.period_us, f.period_min, f.period_max, f.work_max, f.busy_sum / f.frames, f.busy_max, f.missed);
+            }
         }
     }
 }
@@ -310,6 +413,7 @@ void app_main(void)
              odo_trip_m(&s_odo), s_odo.writes, have_rec ? "" : " (no record yet)", s_calib.nm_per_count);
 
     encoder_init();
+    strips_init();
 
     uart_config_t cfg = {
         .baud_rate = LINK_BAUD,
@@ -325,6 +429,8 @@ void app_main(void)
     ESP_ERROR_CHECK(uart_set_pin(LINK_PORT, PIN_UART_TX, PIN_UART_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     core_link_init(&k_backend);
     ESP_LOGI(TAG, "encoder on GPIO%d/%d, link on UART1 (TX GPIO%d, RX GPIO%d)", PIN_ENCODER_A, PIN_ENCODER_B, PIN_UART_TX, PIN_UART_RX);
+    ESP_LOGI(TAG, "strips: left data/clock GPIO%d/%d, right GPIO%d/%d, %d MHz", PIN_LEFT_DATA, PIN_LEFT_CLOCK, PIN_RIGHT_DATA,
+             PIN_RIGHT_CLOCK, STRIPS_SPI_HZ / 1000000);
 
     xTaskCreatePinnedToCore(ride_task, "ride", 4096, NULL, 20, NULL, 1);
     xTaskCreatePinnedToCore(link_task, "link", 8192, NULL, 10, NULL, 0);

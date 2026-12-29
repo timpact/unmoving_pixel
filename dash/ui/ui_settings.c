@@ -37,7 +37,7 @@ static lv_obj_t *s_brake_sw;
 static uint8_t s_main_leds = UP_STRIP_MAIN_DEF;
 static uint8_t s_front_leds = UP_STRIP_END_DEF;
 static uint8_t s_rear_leds = UP_STRIP_END_DEF;
-static uint8_t s_layout_flags = UP_LAYOUT_LEFT_DATA_FRONT | UP_LAYOUT_RIGHT_DATA_FRONT;
+static uint8_t s_layout_flags = 0;   /* data input at the rear end of both strips (ADR 0018) */
 static uint8_t s_light_brightness = 60;
 static bool s_brake_enabled = true;
 static uint8_t s_brake_threshold = 10;

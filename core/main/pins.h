@@ -13,7 +13,7 @@
 #define PIN_UART_TX     17     /* UART1 → dash GPIO33 */
 #define PIN_UART_RX     18     /* UART1 ← dash GPIO31 */
 
-/* LED strips (next step, ADR 0020): SPI2 left, SPI3 right */
+/* LED strips (ADR 0020): SPI2 left, SPI3 right */
 #define PIN_LEFT_DATA   11
 #define PIN_LEFT_CLOCK  12
 #define PIN_RIGHT_DATA  13

@@ -1,7 +1,7 @@
 # ADR 0018: Two LED strips with end lights (turn signals, brake, front and tail light)
 
 - Status: Accepted
-- Date: 2026-11-26
+- Date: 2026-11-26 (updated 2026-12-29: default data input at the rear end)
 
 ## Context
 
@@ -43,7 +43,7 @@ front end      main part (faces the ground)               rear end
 | `main_leds` | 36 … 144 | 72 | LEDs of the main part (0.25 … 1.0 m at 144 LEDs/m) |
 | `front_leds` | 0 … 8 | 4 | LEDs of the front end |
 | `rear_leds` | 0 … 8 | 4 | LEDs of the rear end |
-| `data_in_front` (per strip) | yes / no | yes | data input at the front end (no: strip mounted the other way round, LED order is reversed in software) |
+| `data_in_front` (per strip) | yes / no | no | data input at the front end (no: data input at the rear end, as built; the LED order is reversed in software) |
 
 - Both strips have the same layout; only the data direction is set per strip.
 - Both main parts are assumed to sit at the same longitudinal position, so they

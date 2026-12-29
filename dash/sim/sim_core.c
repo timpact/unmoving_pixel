@@ -122,7 +122,7 @@ void sim_core_init(const sim_options_t *opt)
     s.main_leds = UP_STRIP_MAIN_DEF;
     s.front_leds = UP_STRIP_END_DEF;
     s.rear_leds = UP_STRIP_END_DEF;
-    s.layout_flags = UP_LAYOUT_LEFT_DATA_FRONT | UP_LAYOUT_RIGHT_DATA_FRONT;
+    s.layout_flags = 0;
     /* presets: built-ins from presets/ (generated), two demo user presets */
     preset_ram_init();
     static ps_preset_t p;

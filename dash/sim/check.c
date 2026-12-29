@@ -568,7 +568,7 @@ static void base_model(void)
     s_m.main_leds = UP_STRIP_MAIN_DEF;
     s_m.front_leds = UP_STRIP_END_DEF;
     s_m.rear_leds = UP_STRIP_END_DEF;
-    s_m.layout_flags = UP_LAYOUT_LEFT_DATA_FRONT | UP_LAYOUT_RIGHT_DATA_FRONT;
+    s_m.layout_flags = 0;
     s_m.light_brightness = 60;
     s_m.brake_enabled = true;
     s_m.brake_threshold = 10;

@@ -23,11 +23,13 @@ core/app/                  platform-independent, unit-tested on the host
 ├── odometer.c/.h          counts → position_mm, total_mm, trip/total, speed,
 │                          save policy, calibration ride (ADR 0009, 0014, 0015)
 ├── core_link.c/.h         protocol of the core side (ADR 0004)
+├── sk9822.c/.h            SK9822 frame encoding (ADR 0003)
 └── (render.c, later)      pattern × overlay × brightness → SK9822 frames
 core/main/                 ESP-IDF
 ├── pins.h                 all pins in one place
 ├── encoder.c/.h           PCNT, quadrature x4, glitch filter 1 µs, accum_count
 ├── storage.c/.h           NVS: odometer (`nvs`), calibration (`cfg`)
+├── strips.c/.h            SPI2/SPI3 with DMA, frame clock (hardware timer)
 └── main.c                 start-up, tasks, backend of core_link
 common/src/up_lights.c     end light logic (ADR 0018), already shared with the simulator
 ```
@@ -36,15 +38,49 @@ common/src/up_lights.c     end light logic (ADR 0018), already shared with the s
 
 | Task | CPU | Priority | Period | Work |
 |---|---|---|---|---|
-| ride | 1 | 20 | 1 ms | read the encoder, odometer, lights; later the render loop |
+| ride | 1 | 20 | frame clock | read the encoder, odometer, lights, render, strip output |
 | link | 0 | 10 | 5 ms | UART1, `core_link`, commands from the dash |
 | storage | 0 | 2 | 100 ms | flash writes (odometer, calibration, later settings and presets) |
 
 - The shared state (odometer, lights, calibration history) is guarded by one
   spinlock that is held for a few microseconds only. Flash writes and UART
   writes happen outside of it, so they never delay the ride task (ADR 0003).
-- `CONFIG_FREERTOS_HZ=1000` for the 1 ms period. When the strips are driven, the
-  frame clock of the render loop replaces the tick as time base of the ride task.
+- `CONFIG_FREERTOS_HZ=1000` (1 ms period of step 1). Since step 2 the frame clock
+  is the time base of the ride task.
+
+### Frame clock and strip output (step 2)
+
+- A hardware timer (1 µs resolution) wakes the ride task with a fixed period.
+  Right after the tick the task reads the encoder, updates the odometer and the
+  lights, renders, encodes both frames and queues both SPI transfers (DMA) back
+  to back; then it waits for both to finish and for the next tick.
+- Period = transfer time of one frame + 150 µs (`FRAME_MARGIN_US`), rounded up to
+  50 µs; recomputed when the strip layout changes.
+- Frame: 32 zero bits, 32 bits per LED, 32 zero bits and n/2 more clock edges
+  (`SK9822_FRAME_BYTES`), SPI mode 0, 10 MHz.
+- One transmit buffer per strip is enough: the next frame is rendered only after
+  both transfers have finished.
+- Step 2 shows a dim test pattern (a 20 mm mark every 200 mm, fixed to the
+  ground in whole LEDs; front ends white, rear ends red; a few mA).
+
+Measured on the S3 without strips connected, default layout (72 + 2 × 4 LEDs,
+frame 333 bytes = 266 µs on the wire), standing:
+
+| Value | Result |
+|---|---|
+| Frame clock | 450 µs → 2222 fps (stutter 1.8 mm at 4 m/s) |
+| Period between two frame starts | 423 … 499 µs in normal operation (once 567 µs right after the start) |
+| Tick → both transfers started | ≤ 135 µs |
+| Tick → both transfers finished | 409 µs on average, ≤ 450 µs |
+| Missed ticks | 0 |
+
+- The frame rate is lower than the ~3700 fps estimated in ADR 0003/0018: the SPI
+  driver of ESP-IDF adds ~140 µs per frame (queueing, interrupts) to the 266 µs
+  on the wire. Still well below the LED pitch.
+- The start of a frame varies by up to ~50 µs (0.2 mm at 4 m/s), far below the
+  0.8 ms that ADR 0003 names as visible.
+- Possible later: a leaner SPI path (own interrupt handling or one polling
+  transfer) to get closer to the wire time. Only if the stutter is visible.
 
 ### Pins (ESP32-S3 N16R8 DevKitC-1 clone)
 
@@ -146,7 +182,8 @@ Every signal shares its pair with a GND wire; TX and RX are never in one pair.
    RAM (`dash/app/preset_ram.c`, built-in presets only survive a restart), the
    strips are dark.
 2. **Strip output:** SK9822 frames on SPI2/SPI3 with DMA, fixed frame clock,
-   test pattern; measure frame rate and jitter (ADR 0003).
+   test pattern; measure frame rate and jitter (ADR 0003). Done except for the
+   check with real strips (signal levels at 3.3 V, 10 MHz on the real wiring).
 3. **Rendering:** pattern with box filter, overlay, brightness split, current
    limit, end lights (ADR 0011, 0012, 0018), `core/app/render.c` with host tests.
 4. **Settings and presets in `cfg`:** LED settings saved 2 s after the last

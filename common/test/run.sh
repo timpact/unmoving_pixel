@@ -18,6 +18,7 @@ cc $flags -I dash/app -I dash/ui -I core/app -I dash/third_party/cjson dash/app/
     dash/app/preset_link.c dash/app/editor_api.c dash/app/preset_ram.c core/app/core_link.c common/src/up_proto.c \
     dash/third_party/cjson/cJSON.c "$out/presets_builtin.c" -Wno-deprecated-declarations -lm -o "$out/test_link"
 cc $flags -I core/app core/app/test/test_odometer.c core/app/odometer.c -o "$out/test_odometer"
-for t in test_proto test_lights test_preset test_measurement test_dash_state test_editor_api test_link test_odometer; do
+cc $flags -I core/app core/app/test/test_sk9822.c core/app/sk9822.c -o "$out/test_sk9822"
+for t in test_proto test_lights test_preset test_measurement test_dash_state test_editor_api test_link test_odometer test_sk9822; do
     "$out/$t"
 done
