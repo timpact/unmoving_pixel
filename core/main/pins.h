@@ -8,7 +8,7 @@
 
 #define PIN_ENCODER_A   4
 #define PIN_ENCODER_B   5
-#define ENCODER_REVERSE 0      /* 1: swap the counting direction (forward must count up) */
+#define ENCODER_REVERSE 1      /* 1: swap the counting direction (forward must count up) */
 
 #define PIN_UART_TX     17     /* UART1 → dash GPIO33 */
 #define PIN_UART_RX     18     /* UART1 ← dash GPIO31 */
