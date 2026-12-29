@@ -14,8 +14,8 @@ static const char *TAG = "storage";
 #define CALIB_VERSION 1
 #define CALIB_SIZE    (6 + 20 * UP_CALIB_HISTORY_MAX)
 
-static nvs_handle_t s_odo, s_calib;
-static bool s_odo_ok, s_calib_ok;
+static nvs_handle_t s_odo, s_calib, s_preset;
+static bool s_odo_ok, s_calib_ok, s_preset_ok;
 
 static void put(uint8_t **p, uint64_t v, int bytes)
 {
@@ -49,10 +49,14 @@ uint16_t storage_init(void)
         e = nvs_open_from_partition("cfg", "calib", NVS_READWRITE, &s_calib);
     }
     s_calib_ok = e == ESP_OK;
-    if (!s_calib_ok) {
+    if (e == ESP_OK) {
+        e = nvs_open_from_partition("cfg", "preset", NVS_READWRITE, &s_preset);
+        s_preset_ok = e == ESP_OK;
+    }
+    if (e != ESP_OK) {
         ESP_LOGE(TAG, "settings storage (cfg): %s", esp_err_to_name(e));
     }
-    return (uint16_t)((s_odo_ok ? 0 : UP_ERR_ODO_STORAGE) | (s_calib_ok ? 0 : UP_ERR_CFG_STORAGE));
+    return (uint16_t)((s_odo_ok ? 0 : UP_ERR_ODO_STORAGE) | (s_calib_ok && s_preset_ok ? 0 : UP_ERR_CFG_STORAGE));
 }
 
 bool storage_load_odometer(odo_record_t *rec)
@@ -119,4 +123,20 @@ bool storage_save_calibration(const up_calib_history_t *h)
         put(&p, e->nm_per_count, 4);
     }
     return s_calib_ok && nvs_set_blob(s_calib, "hist", buf, sizeof(buf)) == ESP_OK && nvs_commit(s_calib) == ESP_OK;
+}
+
+int storage_preset_read(void *ctx, const char *key, uint8_t *buf, size_t max)
+{
+    (void)ctx;
+    size_t len = max;
+    if (!s_preset_ok || nvs_get_blob(s_preset, key, buf, &len) != ESP_OK) {
+        return -1;
+    }
+    return (int)len;
+}
+
+bool storage_preset_write(void *ctx, const char *key, const uint8_t *buf, size_t len)
+{
+    (void)ctx;
+    return s_preset_ok && nvs_set_blob(s_preset, key, buf, len) == ESP_OK && nvs_commit(s_preset) == ESP_OK;
 }

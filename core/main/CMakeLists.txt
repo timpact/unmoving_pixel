@@ -8,7 +8,7 @@ idf_component_register(
          "${REPO}/core/app/core_link.c"
          "${REPO}/core/app/sk9822.c"
          "${REPO}/core/app/render.c"
-         "${REPO}/dash/app/preset_ram.c"
+         "${REPO}/core/app/preset_cfg.c"
          "${REPO}/common/src/up_proto.c"
          "${REPO}/common/src/up_lights.c"
     INCLUDE_DIRS "." "${REPO}/core/app" "${REPO}/dash/app" "${REPO}/common/include"

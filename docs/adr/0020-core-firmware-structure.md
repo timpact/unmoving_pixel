@@ -23,13 +23,14 @@ core/app/                  platform-independent, unit-tested on the host
 ├── odometer.c/.h          counts → position_mm, total_mm, trip/total, speed,
 │                          save policy, calibration ride (ADR 0009, 0014, 0015)
 ├── core_link.c/.h         protocol of the core side (ADR 0004)
+├── preset_cfg.c/.h        presets and LED settings in flash (ADR 0011–0013)
 ├── sk9822.c/.h            SK9822 frame encoding (ADR 0003)
 └── render.c/.h            pattern × overlay × brightness, current limit, end
                            lights → current and PWM per LED (ADR 0011, 0012, 0018)
 core/main/                 ESP-IDF
 ├── pins.h                 all pins in one place
 ├── encoder.c/.h           PCNT, quadrature x4, glitch filter 1 µs, accum_count
-├── storage.c/.h           NVS: odometer (`nvs`), calibration (`cfg`)
+├── storage.c/.h           NVS: odometer (`nvs`), calibration and presets (`cfg`)
 ├── strips.c/.h            SPI2/SPI3 with DMA, frame clock (hardware timer)
 └── main.c                 start-up, tasks, backend of core_link
 common/src/up_lights.c     end light logic (ADR 0018), already shared with the simulator
@@ -40,8 +41,8 @@ common/src/up_lights.c     end light logic (ADR 0018), already shared with the s
 | Task | CPU | Priority | Period | Work |
 |---|---|---|---|---|
 | ride | 1 | 20 | frame clock | read the encoder, odometer, lights, render, strip output |
-| link | 0 | 10 | 5 ms | UART1, `core_link`, commands from the dash |
-| storage | 0 | 2 | 100 ms | flash writes (odometer, calibration, later settings and presets) |
+| link | 0 | 10 | 5 ms | UART1, `core_link`, commands from the dash, scenes for the renderer, presets and settings (with their flash writes) |
+| storage | 0 | 2 | 100 ms | flash writes of odometer and calibration |
 
 - The shared state (odometer, lights, calibration history) is guarded by one
   spinlock that is held for a few microseconds only. Flash writes and UART
@@ -154,6 +155,44 @@ layout, without strips connected, standing):
 The light of a frame therefore leaves ~0.35 ms after the encoder was read
 (84 µs + 266 µs on the wire), constant from frame to frame.
 
+### Presets and settings in flash (step 4)
+
+`core/app/preset_cfg.c` replaces the RAM store of step 1 on core. It keeps the
+rules and slot numbers of `dash/app/preset_ram.c` (which stays the store of the
+demo core and the simulator). Decided here:
+
+- **Where:** NVS namespace `preset` in the partition `cfg`, one blob per user
+  slot (`p16` … `p47`, `o8` … `o15`) and one for the settings (`set`). Reached
+  through a key/blob interface, so the logic is tested on the host with a fake.
+- **Blob of a slot:** version, present flag, revision, name (16 bytes), then
+  the segment count and the packed segments (pattern, ≤ 12.3 KB) or the 8
+  overlay bytes. A deleted slot keeps a 4-byte blob with its revision counter,
+  so a new preset in the slot gets a new revision, also after a restart.
+- **Settings blob (11 bytes):** version, global brightness, active pattern and
+  overlay slot, strip layout, light brightness, brake light on/off and
+  threshold. Switching states (signals, light on) are not stored (ADR 0018).
+- **In RAM:** an index of the user slots (name, revision, pattern length,
+  overlay values), the settings and the pattern being tried (~14 KB together).
+  A pattern is read from flash when it is selected, requested or changed.
+- **When flash is written:** a preset saved or deleted from the editor at once
+  (the ACK carries the result; a failed write leaves the slot as it was).
+  Settings, active slots and overlay sliders 2 s after the last change
+  (ADR 0012): one drag gives one write. An overlay being dragged changes its
+  revision with every step in RAM; only the last one is written.
+- **Who writes:** the link task, not the storage task: the preset logic then
+  needs no locking, and the answer to the dash can wait for the result. A write
+  delays STATUS by a few milliseconds, far below the 500 ms timeout.
+- **`preset_list_rev`** is derived from the stored revision counters, so it
+  changes with every write and does not start again after a restart.
+- **Damaged or unknown blobs** count as empty slots, an active slot that no
+  longer exists falls back to slot 0, settings out of range are clamped.
+- **Write errors** set bit 1 of `error_bits` (ADR 0004) until the next write
+  succeeds.
+
+Not checked yet: how long the render loop stops while the flash is written
+(flash operations halt code that runs from flash on both CPUs). To be measured
+with an odometer save while the strips run.
+
 ### Connectors on the core housing
 
 Two round connectors (SP13 type) that cannot be swapped: 4 pins for supply and
@@ -240,6 +279,7 @@ Every signal shares its pair with a GND wire; TX and RX are never in one pair.
    Done except for the check with real strips.
 4. **Settings and presets in `cfg`:** LED settings saved 2 s after the last
    change, user presets, preview slot (ADR 0011–0013); replaces `preset_ram.c`.
+   Done; tested on the host, on the device only the start-up so far.
 5. **Ride test** on the scooter: calibration, latency, brake light threshold.
 
 ## Consequences
@@ -248,6 +288,4 @@ Every signal shares its pair with a GND wire; TX and RX are never in one pair.
   scooter before any LED is lit.
 - The odometer logic is tested on the host (`core/app/test/test_odometer.c`,
   part of `sh common/test/run.sh`).
-- User presets written with the editor are lost on a core restart until step 4.
-- A preset in RAM takes ~12 KB of heap on core (no PSRAM, ADR 0007); step 4 reads
-  presets from flash on demand instead.
+- Since step 4 user presets and LED settings survive a restart of core.

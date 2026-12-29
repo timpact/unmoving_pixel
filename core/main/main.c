@@ -6,13 +6,14 @@
  * UART link to the dash (core/app/core_link.c).
  * Step 2: both strips on SPI2/SPI3 with a fixed frame clock (strips.c).
  * Step 3: pattern, overlay, brightness, current limit and end lights rendered
- * every frame (core/app/render.c). Presets and LED settings are still kept in
- * RAM (preset_ram.c).
+ * every frame (core/app/render.c).
+ * Step 4: presets and LED settings in the NVS partition `cfg`
+ * (core/app/preset_cfg.c); the link task writes them.
  *
  * Tasks:
  *   ride     frame clock, CPU 1: encoder, odometer, lights, strip output
- *   link     CPU 0: UART1, protocol, commands
- *   storage  CPU 0, low priority: flash writes, so they never delay the others
+ *   link     CPU 0: UART1, protocol, commands, scenes for the renderer, presets and settings
+ *   storage  CPU 0, low priority: flash writes of odometer and calibration
  * The shared state is guarded by a spinlock that is only held for a few µs.
  */
 #include <inttypes.h>
@@ -28,7 +29,7 @@
 #include "freertos/task.h"
 #include "odometer.h"
 #include "pins.h"
-#include "preset_ram.h"
+#include "preset_cfg.h"
 #include "render.h"
 #include "sk9822.h"
 #include "storage.h"
@@ -57,12 +58,6 @@ static uint16_t s_errors;
    bench; to be raised once the power supply on the scooter is decided. */
 #define LIMIT_MA 400
 
-/* LED settings: only used by the link task; the ride task gets them through the scene */
-static struct {
-    uint8_t brightness;
-    uint8_t main_leds, front_leds, rear_leds, layout_flags;
-} s_led = {50, UP_STRIP_MAIN_DEF, UP_STRIP_END_DEF, UP_STRIP_END_DEF, 0};   /* data input at the rear end of both strips */
-
 /*
  * What the ride task renders: the link task fills the scene that is not in use
  * and hands it over (s_scene_next, s_scene_flags); the ride task takes it at the
@@ -72,8 +67,6 @@ static render_scene_t s_scenes[2];
 static const render_scene_t *s_scene_next, *s_scene_used;
 static uint8_t s_scene_flags;      /* layout_flags that belong to s_scene_next */
 static bool s_scene_dirty = true;  /* link task only */
-static ps_preset_t s_preview;      /* pattern being tried from the editor (ADR 0013), link task only */
-static bool s_preview_on;
 
 /* Frame timing of the ride task since the last log line, guarded by s_lock */
 static struct {
@@ -217,17 +210,13 @@ static void storage_task(void *arg)
 static void scene_build(render_scene_t *sc)
 {
     static ps_preset_t pattern;   /* ~12 KB, not on the stack */
-    const ps_preset_t *p = &s_preview;
-    if (!s_preview_on) {
-        uint16_t rev;
-        p = &pattern;
-        if (preset_ram_store.get(NULL, UP_CAT_PATTERN, preset_ram_active(UP_CAT_PATTERN), &pattern, &rev) != PS_OK) {
-            pattern.segment_count = 0;   /* dark */
-        }
+    if (!preset_cfg_pattern(&pattern)) {
+        pattern.segment_count = 0;   /* dark */
     }
-    render_scene_set_pattern(sc, p->segments, p->segment_count);
-    up_overlay_t overlay = preset_ram_overlay();
-    render_scene_set_strip(sc, s_led.main_leds, s_led.front_leds, s_led.rear_leds, &overlay, s_led.brightness, LIMIT_MA);
+    render_scene_set_pattern(sc, pattern.segments, pattern.segment_count);
+    const preset_cfg_settings_t *set = preset_cfg_settings();
+    up_overlay_t overlay = preset_cfg_overlay();
+    render_scene_set_strip(sc, set->main_leds, set->front_leds, set->rear_leds, &overlay, set->brightness, LIMIT_MA);
 }
 
 /* Builds the scene again after a change and waits until the ride task uses it (one frame) */
@@ -241,7 +230,7 @@ static void scene_update(void)
     scene_build(sc);
     LOCK();
     s_scene_next = sc;
-    s_scene_flags = s_led.layout_flags;
+    s_scene_flags = preset_cfg_settings()->layout_flags;
     UNLOCK();
     for (int i = 0; i < 50; i++) {
         LOCK();
@@ -254,30 +243,23 @@ static void scene_update(void)
     }
 }
 
-/* The preset store of step 1 (RAM), plus: changes reach the strip, a pattern can be tried */
+/* The preset store, plus: every change reaches the strip */
 static ps_result_t st_put(void *ctx, uint8_t cat, uint8_t slot, uint16_t base_rev, const ps_preset_t *p, uint16_t *new_rev)
 {
-    ps_result_t r = preset_ram_store.put(ctx, cat, slot, base_rev, p, new_rev);
     s_scene_dirty = true;
-    return r;
+    return preset_cfg_store.put(ctx, cat, slot, base_rev, p, new_rev);
 }
 
 static ps_result_t st_del(void *ctx, uint8_t cat, uint8_t slot)
 {
-    ps_result_t r = preset_ram_store.del(ctx, cat, slot);
     s_scene_dirty = true;
-    return r;
+    return preset_cfg_store.del(ctx, cat, slot);
 }
 
 static ps_result_t st_preview(void *ctx, uint8_t cat, const ps_preset_t *p)
 {
-    ps_result_t r = preset_ram_store.preview(ctx, cat, p);
-    if (r == PS_OK && cat == UP_CAT_PATTERN) {
-        memcpy(&s_preview, p, sizeof(s_preview));
-        s_preview_on = true;
-    }
     s_scene_dirty = true;
-    return r;
+    return preset_cfg_store.preview(ctx, cat, p);
 }
 
 static preset_store_t s_store;
@@ -294,14 +276,15 @@ static void be_status(void *ctx, up_status_t *o)
 {
     (void)ctx;
     memset(o, 0, sizeof(*o));
-    o->active_pattern = preset_ram_active(UP_CAT_PATTERN);
+    o->active_pattern = preset_cfg_active(UP_CAT_PATTERN);
+    bool cfg_failed = preset_cfg_failed();
     LOCK();
     o->speed_mm_s = odo_speed_mm_s(&s_odo);
     o->trip_m = odo_trip_m(&s_odo);
     o->total_m = odo_total_m(&s_odo);
     o->total_mm = odo_total_mm(&s_odo);
     o->position_mm = odo_position_mm(&s_odo);
-    o->error_bits = s_errors;
+    o->error_bits = (uint16_t)(s_errors | (cfg_failed ? UP_ERR_CFG_STORAGE : 0));
     o->nvs_writes = s_odo.writes;
     o->lights = up_lights_status(&s_lights);
     UNLOCK();
@@ -311,15 +294,16 @@ static void be_settings(void *ctx, up_settings_t *o)
 {
     (void)ctx;
     memset(o, 0, sizeof(*o));
-    o->global_brightness = s_led.brightness;
-    o->overlay = preset_ram_overlay();
-    o->active_pattern = preset_ram_active(UP_CAT_PATTERN);
-    o->active_overlay = preset_ram_active(UP_CAT_OVERLAY);
-    o->preset_list_rev = preset_ram_store.list_rev(NULL);
-    o->main_leds = s_led.main_leds;
-    o->front_leds = s_led.front_leds;
-    o->rear_leds = s_led.rear_leds;
-    o->layout_flags = s_led.layout_flags;
+    const preset_cfg_settings_t *set = preset_cfg_settings();
+    o->global_brightness = set->brightness;
+    o->overlay = preset_cfg_overlay();
+    o->active_pattern = preset_cfg_active(UP_CAT_PATTERN);
+    o->active_overlay = preset_cfg_active(UP_CAT_OVERLAY);
+    o->preset_list_rev = preset_cfg_store.list_rev(NULL);
+    o->main_leds = set->main_leds;
+    o->front_leds = set->front_leds;
+    o->rear_leds = set->rear_leds;
+    o->layout_flags = set->layout_flags;
     LOCK();
     o->light_on = s_lights.light_on ? 1 : 0;
     o->light_brightness = s_lights.light_brightness;
@@ -346,34 +330,34 @@ static uint8_t be_command(void *ctx, const up_msg_t *m)
     (void)ctx;
     uint8_t ack = UP_ACK_OK;
     uint32_t now = now_ms();
+    preset_cfg_settings_t set = *preset_cfg_settings();
     switch (m->type) {
     case UP_CMD_SET_BRIGHTNESS:
         if (m->u.u8 > 100) {
             return UP_ACK_INVALID;
         }
-        s_led.brightness = m->u.u8;
+        set.brightness = m->u.u8;
+        preset_cfg_set_settings(&set);
         s_scene_dirty = true;
         break;
     case UP_CMD_SET_OVERLAY: {
         uint8_t slot;
         s_scene_dirty = true;
-        return ack_of(preset_ram_dash_set_overlay(&m->u.overlay, &slot));
+        return ack_of(preset_cfg_dash_set_overlay(&m->u.overlay, &slot));
     }
     case UP_CMD_SELECT_PRESET:
-        if (m->u.preset_ref.category == UP_CAT_PATTERN) {
-            s_preview_on = false;    /* selecting a pattern ends "try on strip" */
-        }
         s_scene_dirty = true;
-        return ack_of(preset_ram_select(m->u.preset_ref.category, m->u.preset_ref.slot));
+        return ack_of(preset_cfg_select(m->u.preset_ref.category, m->u.preset_ref.slot));
     case UP_CMD_SET_STRIP_LAYOUT: {
         uint8_t n = m->u.strip_layout.main_leds, f = m->u.strip_layout.front_leds, r = m->u.strip_layout.rear_leds;
         if (n < UP_STRIP_MAIN_MIN || n > UP_STRIP_MAIN_MAX || f > UP_STRIP_END_MAX || r > UP_STRIP_END_MAX) {
             return UP_ACK_INVALID;
         }
-        s_led.main_leds = n;
-        s_led.front_leds = f;
-        s_led.rear_leds = r;
-        s_led.layout_flags = m->u.strip_layout.layout_flags & (UP_LAYOUT_LEFT_DATA_FRONT | UP_LAYOUT_RIGHT_DATA_FRONT);
+        set.main_leds = n;
+        set.front_leds = f;
+        set.rear_leds = r;
+        set.layout_flags = m->u.strip_layout.layout_flags;
+        preset_cfg_set_settings(&set);
         s_scene_dirty = true;
         break;
     }
@@ -409,9 +393,13 @@ static uint8_t be_command(void *ctx, const up_msg_t *m)
         default:                    /* the light settings are clamped to their ranges */
             up_lights_set_settings(&s_lights, m->u.light_settings.brightness, m->u.light_settings.brake_flags & 1,
                                    m->u.light_settings.brake_threshold);
+            set.light_brightness = s_lights.light_brightness;
+            set.brake_enabled = s_lights.brake_enabled ? 1 : 0;
+            set.brake_threshold = s_lights.brake_threshold;
             break;
         }
         UNLOCK();
+        preset_cfg_set_settings(&set);   /* only the light settings can differ; switching states are not stored */
         break;
     default:
         return UP_ACK_UNKNOWN;
@@ -459,6 +447,9 @@ static void link_task(void *arg)
         }
         core_link_poll(now);
         scene_update();
+        if (preset_cfg_poll(now)) {     /* 2 s after the last change (ADR 0012) */
+            ESP_LOGI(TAG, "settings %s", preset_cfg_failed() ? "NOT saved" : "saved");
+        }
         if ((int32_t)(now - next_log) >= 0) {
             next_log = now + 10000;
             up_status_t st;
@@ -497,17 +488,22 @@ void app_main(void)
     uint32_t now = now_ms();
     odo_init(&s_odo, have_rec ? &rec : NULL, s_calib.nm_per_count, now);
     up_lights_init(&s_lights, now);
-    preset_ram_init();
+    static const preset_cfg_kv_t kv = {NULL, storage_preset_read, storage_preset_write};
+    preset_cfg_init(&kv);
+    const preset_cfg_settings_t *set = preset_cfg_settings();
+    up_lights_set_settings(&s_lights, set->light_brightness, set->brake_enabled != 0, set->brake_threshold);
     ESP_LOGI(TAG, "odometer: %" PRIu32 " m total, trip %" PRIu32 " m, %" PRIu32 " writes%s; %" PRIu32 " nm per count", odo_total_m(&s_odo),
              odo_trip_m(&s_odo), s_odo.writes, have_rec ? "" : " (no record yet)", s_calib.nm_per_count);
 
-    s_store = preset_ram_store;
+    ESP_LOGI(TAG, "settings: brightness %d %%, pattern slot %d, overlay slot %d, %d + %d + %d LEDs", set->brightness,
+             preset_cfg_active(UP_CAT_PATTERN), preset_cfg_active(UP_CAT_OVERLAY), set->rear_leds, set->main_leds, set->front_leds);
+    s_store = preset_cfg_store;
     s_store.put = st_put;
     s_store.del = st_del;
     s_store.preview = st_preview;
     scene_build(&s_scenes[0]);
     s_scene_next = &s_scenes[0];
-    s_scene_flags = s_led.layout_flags;
+    s_scene_flags = set->layout_flags;
     s_scene_dirty = false;
 
     encoder_init();

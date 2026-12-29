@@ -20,6 +20,7 @@ cc $flags -I dash/app -I dash/ui -I core/app -I dash/third_party/cjson dash/app/
 cc $flags -I core/app core/app/test/test_odometer.c core/app/odometer.c -o "$out/test_odometer"
 cc $flags -I core/app core/app/test/test_sk9822.c core/app/sk9822.c -o "$out/test_sk9822"
 cc $flags -I core/app core/app/test/test_render.c core/app/render.c common/src/up_lights.c -lm -o "$out/test_render"
-for t in test_proto test_lights test_preset test_measurement test_dash_state test_editor_api test_link test_odometer test_sk9822 test_render; do
+cc $flags -I core/app -I dash/app core/app/test/test_preset_cfg.c core/app/preset_cfg.c common/src/up_proto.c "$out/presets_builtin.c" -o "$out/test_preset_cfg"
+for t in test_proto test_lights test_preset test_measurement test_dash_state test_editor_api test_link test_odometer test_sk9822 test_render test_preset_cfg; do
     "$out/$t"
 done
