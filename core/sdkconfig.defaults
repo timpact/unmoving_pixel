@@ -17,3 +17,6 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # 1 kHz tick: the ride task samples the encoder every millisecond (ADR 0020)
 CONFIG_FREERTOS_HZ=1000
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# 240 MHz: the render loop computes every frame within a few 10 µs (ADR 0020)
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y

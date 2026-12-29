@@ -24,7 +24,8 @@ core/app/                  platform-independent, unit-tested on the host
 │                          save policy, calibration ride (ADR 0009, 0014, 0015)
 ├── core_link.c/.h         protocol of the core side (ADR 0004)
 ├── sk9822.c/.h            SK9822 frame encoding (ADR 0003)
-└── (render.c, later)      pattern × overlay × brightness → SK9822 frames
+└── render.c/.h            pattern × overlay × brightness, current limit, end
+                           lights → current and PWM per LED (ADR 0011, 0012, 0018)
 core/main/                 ESP-IDF
 ├── pins.h                 all pins in one place
 ├── encoder.c/.h           PCNT, quadrature x4, glitch filter 1 µs, accum_count
@@ -60,11 +61,11 @@ common/src/up_lights.c     end light logic (ADR 0018), already shared with the s
   (`SK9822_FRAME_BYTES`), SPI mode 0, 10 MHz.
 - One transmit buffer per strip is enough: the next frame is rendered only after
   both transfers have finished.
-- Step 2 shows a dim test pattern (a 20 mm mark every 200 mm, fixed to the
-  ground in whole LEDs; front ends white, rear ends red; a few mA).
+- Step 2 showed a dim test pattern; since step 3 the renderer fills the frames.
 
-Measured on the S3 without strips connected, default layout (72 + 2 × 4 LEDs,
-frame 333 bytes = 266 µs on the wire), standing:
+Measured in step 2 (CPU at 160 MHz, test pattern) on the S3 without strips
+connected, default layout (72 + 2 × 4 LEDs, frame 333 bytes = 266 µs on the
+wire), standing:
 
 | Value | Result |
 |---|---|
@@ -102,6 +103,56 @@ first LED does not read the data reliably, a 74AHCT125 is added).
 
 `ENCODER_REVERSE` in `pins.h` swaps the counting direction if forward counts
 down after mounting.
+
+### Rendering (step 3)
+
+`core/app/render.c` follows ADR 0011, 0012 and 0018 and the editor preview
+(`tools/preset-editor/render.js`). Decided here:
+
+- **Order and direction:** all LED arrays run from the rear to the front (rear
+  end, main part, front end). LED j of the main part covers the ground from
+  `position + j × pitch` to `position + (j + 1) × pitch`, and the overlay starts
+  at the rear end, as in the editor. With the data input at the rear (default,
+  ADR 0018) this is the order on the wire.
+- **Position:** the net position of the odometer in µm (ADR 0015); integer
+  arithmetic for the segment walk, single-precision floats for the light.
+- **Segment walk:** the segment at the rear end is carried over from frame to
+  frame, so the cost per frame does not depend on the number of segments.
+- **Scene:** everything that only changes with the settings (segments in linear
+  light, overlay × global brightness per LED, layout, limit) is prepared by the
+  link task in the one of two scene buffers that is not in use (2 × 33 KB) and
+  handed to the ride task between two frames. The render loop never waits.
+- **Global brightness** is a linear factor, as in the editor: 50 % is half the
+  light, which looks brighter than half. A perceptual curve would have to be
+  changed in the editor and on core together.
+- **No gamma at the output:** the SK9822 dim linearly (current × PWM), so the
+  linear value goes to the strip directly ("gamma-encoded" in ADR 0011 does not
+  apply to these LEDs). Colours and segment brightness are converted from sRGB
+  to linear light when the scene is built.
+- **Current and PWM:** per LED the lowest of the 31 current steps that still
+  reaches the brightest channel, the rest by PWM (ADR 0012).
+- **Current limit:** estimate per frame = 1 mA per LED + 20 mA per colour
+  channel at full level, both strips. Above the limit only the pattern is
+  scaled down in that frame. The limit is a constant (`LIMIT_MA` = 400 mA, safe
+  for a USB port on the bench) until the supply on the scooter is decided; a
+  setting on the dash needs a protocol change (ADR 0004).
+- **"Try on strip"** (ADR 0013): a pattern sent to the preview slot is shown
+  until a pattern is selected.
+- **CPU clock 240 MHz** instead of the default 160 MHz.
+
+Measured with the renderer (240 MHz, built-in pattern "Streifen", default
+layout, without strips connected, standing):
+
+| Value | Result |
+|---|---|
+| Frame clock | 450 µs → 2222 fps, unchanged |
+| Tick → both transfers started (odometer, lights, render, encode) | 84 µs on average, ≤ 170 µs |
+| Tick → both transfers finished | 384 µs on average, ≤ 470 µs |
+| Period between two frame starts | 423 … 476 µs |
+| Missed ticks | 0 |
+
+The light of a frame therefore leaves ~0.35 ms after the encoder was read
+(84 µs + 266 µs on the wire), constant from frame to frame.
 
 ### Connectors on the core housing
 
@@ -186,6 +237,7 @@ Every signal shares its pair with a GND wire; TX and RX are never in one pair.
    check with real strips (signal levels at 3.3 V, 10 MHz on the real wiring).
 3. **Rendering:** pattern with box filter, overlay, brightness split, current
    limit, end lights (ADR 0011, 0012, 0018), `core/app/render.c` with host tests.
+   Done except for the check with real strips.
 4. **Settings and presets in `cfg`:** LED settings saved 2 s after the last
    change, user presets, preview slot (ADR 0011–0013); replaces `preset_ram.c`.
 5. **Ride test** on the scooter: calibration, latency, brake light threshold.
